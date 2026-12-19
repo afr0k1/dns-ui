@@ -11,11 +11,15 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/miekg/dns"
+
+	"github.com/Sir-MmD/dns-ui/internal/config"
 	"github.com/Sir-MmD/dns-ui/internal/store"
 )
 
@@ -278,6 +282,7 @@ func (l *Logs) write(batch []any) (err error) {
 	defer tx.Rollback()
 	roll := map[rollKey]*rollVal{}
 	traffic := map[[3]int64]*Traffic{}
+	seen := map[netip.Addr]int64{}
 	stmts := map[string]*sql.Stmt{}
 	stmt := func(table, q string) (*sql.Stmt, error) {
 		if s, ok := stmts[table]; ok {
@@ -293,6 +298,11 @@ func (l *Logs) write(batch []any) (err error) {
 	for _, v := range batch {
 		switch e := v.(type) {
 		case Query:
+			// Count DNS activity, not denied requests or proxy connections.
+			if ip, err := netip.ParseAddr(e.Client); err == nil && e.Rcode != dns.RcodeRefused {
+				ip = ip.WithZone("").Unmap()
+				seen[ip] = max(seen[ip], e.TS)
+			}
 			t, err := l.ensure(tx, "dns", Day(e.ID/1000))
 			if err != nil {
 				return err
@@ -354,6 +364,25 @@ func (l *Logs) write(batch []any) (err error) {
 			t.Up += e.Up
 			t.Down += e.Down
 			t.Conns += e.Conns
+		}
+	}
+	if len(seen) > 0 {
+		// Check opt-in once per batch. Duplicate queries update last_seen only.
+		t := config.LoadTelegram(l.db)
+		chat, due := "", int64(0)
+		if t.Enabled && t.Notify.NewIP && t.Token != "" && t.ChatID != "" {
+			chat, due = t.ChatID, time.Now().UnixMilli()
+		}
+		upsert, err := tx.Prepare(`INSERT INTO dns_client_activity (ip,last_seen,notice_after,notice_chat)
+			VALUES (?,?,?,?) ON CONFLICT(ip) DO UPDATE SET last_seen=MAX(last_seen, excluded.last_seen)`)
+		if err != nil {
+			return err
+		}
+		defer upsert.Close()
+		for ip, ts := range seen {
+			if _, err := upsert.Exec(ip.String(), ts, due, chat); err != nil {
+				return err
+			}
 		}
 	}
 	for k, r := range roll {

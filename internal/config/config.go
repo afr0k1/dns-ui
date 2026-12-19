@@ -62,6 +62,7 @@ type Notify struct {
 	FailedLogin bool `json:"failed_login"`
 	NodeDown    bool `json:"node_down"`
 	CertExpiry  bool `json:"cert_expiry"`
+	NewIP       bool `json:"new_ip"`
 }
 
 // Telegram is Settings > Telegram.

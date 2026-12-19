@@ -90,6 +90,23 @@ In the panel, open **Nodes > Add node** and run the command it shows as root on
 the new server. The command is valid for 30 minutes. The panel server itself can
 forward too, as "This server".
 
+## DNS client IPs
+
+The **Unique IPs** card on **Overview** counts distinct client IP addresses
+that made accepted DNS queries in the last five minutes. It measures recent DNS
+activity, not open connections or people. Devices behind the same NAT may
+share an address.
+
+To get alerts, configure the bot and admin chat in **Settings > Telegram**,
+enable Telegram and **New DNS client IP**, then save. This is off by default.
+The first accepted DNS query from an IP not yet tracked by this version
+queues one alert to the configured admin chat, if alerts are enabled at
+that time. Repeat requests do not create more alerts; a temporary send
+failure is retried. The five-minute counter starts collecting on upgrade:
+old logs are not replayed. Seen addresses and pending alerts are retained
+in the panel database across restarts. Only enable
+this in a chat where client IP addresses can be shared.
+
 ## How it works
 
 Clients use DNS-UI as their DNS server. Names in your DNS groups are answered

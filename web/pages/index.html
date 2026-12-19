@@ -14,7 +14,7 @@
 .rb:last-child{ border-right:none; }
 .rb .kpi-v{ font-size:calc(19px*var(--fs)); margin-top:2px; }
 .rb .spark{ height:18px; margin-top:4px; }
-@media (max-width:900px){ .ribbon{ flex-wrap:wrap; } .rb{ flex:1 0 33%; border-bottom:1px solid var(--border); } }
+@media (max-width:1060px){ .ribbon{ flex-wrap:wrap; } .rb{ flex:1 0 33%; border-bottom:1px solid var(--border); } }
 
 .split{ display:grid; grid-template-columns:1fr; gap:12px; }
 @media (min-width:1150px){ .split{ grid-template-columns:minmax(0,1.7fr) minmax(330px,1fr); } }
@@ -83,6 +83,7 @@
 .sc .late{ color:var(--warn); font-weight:600; font-size:calc(11px*var(--fs)); }
 .rb{ position:relative; }
 .rb-sub{ font-size:calc(11px*var(--fs)); color:var(--text-3); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.rb--unique .rb-sub{ white-space:normal; }
 .share{ display:flex; height:4px; border-radius:2px; overflow:hidden; margin-top:7px; background:var(--surface-2); gap:1px; }
 .share i{ display:block; height:100%; transition:opacity var(--dur-fast); }
 .share i.dim{ opacity:.18; }

@@ -4,7 +4,7 @@ import { bindSvc, setDnsStatus } from '../svc';
 interface Server { id: number; name: string; cc: string; local: boolean; status: string; late: number; latency_ms: number; traffic_24h: number; spark: number[] }
 interface Kpi { by: Record<string, number>; spark: Record<string, number[]> }
 interface Overview {
-  servers: Server[]; kpi: Record<string, Kpi>; throttled: number; hist: [number, number, number][];
+  servers: Server[]; kpi: Record<string, Kpi>; throttled: number; unique_ips: number | null; hist: [number, number, number][];
   mix: { l7: number; l4: number; direct: number; total: number; nx: number; p50: number; p95: number };
   dns: { running: boolean; since: number; listeners: { proto: string; ip: string; port: number; path?: string; enabled: boolean; up: boolean; error?: string }[] };
   host: { name: string; os: string; arch: string; cpu: number; cpus: number; ram_used: number; ram_total: number; disk_used: number; disk_total: number; net_bps: number };
@@ -30,6 +30,7 @@ start(async () => {
     { k: 'l7', label: 'L7 conns', color: 's2' },
     { k: 'l4', label: 'L4 clients', color: 's3' },
     { k: 'tp', label: 'Throughput', unit: 'Mbps', color: 's2', dec: 1 },
+    { k: 'unique_ips', label: 'Unique IPs', color: 's1', global: true, sub: 'All servers · last 5 min' },
     { k: 'th', label: 'Throttled', color: 'warn', warn: true, global: true, sub: 'over their limit' },
   ];
   const num = (v: number, dec = 0) => v >= 100 || !dec ? fmt(v) : v.toFixed(dec);
@@ -39,6 +40,13 @@ start(async () => {
     $('scope').innerHTML = '<span>Totals of</span><button type="button" class="sc' + (scope === 'all' ? ' on' : '') + '" data-scope="all">All servers <b class="mono" style="font-weight:600;opacity:.7">' + S.length + '</b></button>'
       + S.map((x, i) => '<button type="button" class="sc' + (scope === String(x.id) ? ' on' : '') + '" data-scope="' + x.id + '"><i style="background:' + col(i) + '"></i>' + esc(x.local ? 'This server' : x.name) + (x.late ? ' <span class="late">late ' + x.late + ' s</span>' : x.status === 'down' ? ' <span class="late">down</span>' : '') + '</button>').join('');
     $('ribbon').innerHTML = KPIS.map(m => {
+      if (m.k === 'unique_ips') {
+        // Distinct addresses cannot be added per server; keep the panel-wide count when scope changes.
+        const count = ov!.unique_ips;
+        return '<div class="rb rb--unique"><div class="kpi-l">' + m.label + '</div><div class="kpi-v">'
+          + (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? fmt(count) : '—') + '</div>'
+          + '<div class="rb-sub">' + esc(m.sub || '') + '</div></div>';
+      }
       let vals: number[], total: number, v: number, sp: number[];
       if (m.k === 'th') { vals = []; total = ov!.throttled; v = total; sp = []; }
       else {

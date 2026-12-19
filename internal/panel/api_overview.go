@@ -14,6 +14,8 @@ import (
 	"github.com/Sir-MmD/dns-ui/internal/logs"
 )
 
+const overviewDNSWindow = 5 * time.Minute
+
 type kpi struct {
 	By    map[int64]float64   `json:"by"`
 	Spark map[int64][]float64 `json:"spark"`
@@ -115,7 +117,14 @@ func (w *webServer) overview(rw http.ResponseWriter, r *http.Request) {
 	qs := p.Logs.LastQueries(50000)
 	now := time.Now()
 	hist := make([][3]int, 60)
-	cut := now.Add(-5 * time.Minute).UnixMilli()
+	cut := now.Add(-overviewDNSWindow).UnixMilli()
+	count, err := p.Logs.UniqueDNSClients(r.Context(), cut, now.UnixMilli())
+	var uniqueIPs any
+	if err != nil {
+		p.Log.Warn("could not count DNS client addresses", "err", err)
+	} else {
+		uniqueIPs = count
+	}
 	var mix [3]int
 	var nx, total int
 	var up []int
@@ -183,14 +192,15 @@ func (w *webServer) overview(rw http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(rw, map[string]any{
-		"servers":   servers,
-		"kpi":       k,
-		"throttled": th,
-		"hist":      hist,
-		"mix":       map[string]any{"l7": mix[logs.L7], "l4": mix[logs.L4], "direct": mix[logs.Direct], "total": total, "nx": nx, "p50": pct(.5), "p95": pct(.95)},
-		"dns":       map[string]any{"running": running, "since": since.Unix(), "listeners": listeners},
-		"host":      map[string]any{"name": host, "os": osName(), "arch": runtime.GOARCH, "cpu": cpu, "cpus": runtime.NumCPU(), "ram_used": used, "ram_total": totalMem, "disk_used": disk - free, "disk_total": disk, "net_bps": netBps},
-		"top_sni":   top,
-		"local":     local.ID,
+		"servers":    servers,
+		"kpi":        k,
+		"throttled":  th,
+		"unique_ips": uniqueIPs,
+		"hist":       hist,
+		"mix":        map[string]any{"l7": mix[logs.L7], "l4": mix[logs.L4], "direct": mix[logs.Direct], "total": total, "nx": nx, "p50": pct(.5), "p95": pct(.95)},
+		"dns":        map[string]any{"running": running, "since": since.Unix(), "listeners": listeners},
+		"host":       map[string]any{"name": host, "os": osName(), "arch": runtime.GOARCH, "cpu": cpu, "cpus": runtime.NumCPU(), "ram_used": used, "ram_total": totalMem, "disk_used": disk - free, "disk_total": disk, "net_bps": netBps},
+		"top_sni":    top,
+		"local":      local.ID,
 	})
 }

@@ -84,6 +84,7 @@ func (p *Panel) Run(ctx context.Context) error {
 	}
 	p.Logs = logs.New(p.DB, 50000, p.Log.With("comp", "logs"))
 	go p.Logs.Run(ctx)
+	go p.runNewIPNotices(ctx)
 	p.usage = newUsageTracker(p)
 	p.acme = newACME(p)
 	p.loadCert()

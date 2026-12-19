@@ -93,6 +93,12 @@ var migrations = []string{
 		up INTEGER NOT NULL, down INTEGER NOT NULL, conns INTEGER NOT NULL,
 		PRIMARY KEY(minute, node_id, layer)) WITHOUT ROWID;`,
 	`CREATE TABLE public_usage (ip TEXT NOT NULL, period TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY(ip, period)) WITHOUT ROWID;`,
+	`CREATE TABLE dns_client_activity (
+		ip TEXT PRIMARY KEY, last_seen INTEGER NOT NULL, notice_after INTEGER NOT NULL DEFAULT 0,
+		notice_chat TEXT NOT NULL DEFAULT ''
+	) WITHOUT ROWID;
+	CREATE INDEX dns_client_activity_seen ON dns_client_activity(last_seen);
+	CREATE INDEX dns_client_activity_notice ON dns_client_activity(notice_chat, notice_after) WHERE notice_after > 0;`,
 }
 
 func migrate(db *sql.DB) error {
