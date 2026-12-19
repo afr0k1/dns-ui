@@ -161,7 +161,8 @@
               <div class="set-row"><div><b>Failed login</b></div><div class="ctl"><label class="switch"><input type="checkbox" id="tg-n-fail" aria-label="Failed login"><i></i></label></div></div>
               <div class="set-row"><div><b>Node down</b></div><div class="ctl"><label class="switch"><input type="checkbox" id="tg-n-node" aria-label="Node down"><i></i></label></div></div>
               <div class="set-row"><div><b>Certificate expiry</b></div><div class="ctl"><label class="switch"><input type="checkbox" id="tg-n-cert" aria-label="Certificate expiry"><i></i></label></div></div>
-              <div class="set-row"><div><b>New DNS client IP</b><small>Alert the admin chat when a DNS query comes from an IP not seen since tracking began. Past queries are not replayed.</small></div><div class="ctl"><label class="switch"><input type="checkbox" id="tg-n-ip" aria-label="New DNS client IP"><i></i></label></div></div>
+              <div class="set-row"><div><b>New DNS client IP</b><small>Alert the admin chat when a DNS query comes from a new IP. Bursts are grouped, with at most one message per minute. Past queries are not replayed.</small></div><div class="ctl"><label class="switch"><input type="checkbox" id="tg-n-ip" aria-label="New DNS client IP"><i></i></label></div></div>
+              <div class="set-row" style="align-items:flex-start"><div><b>Exclude IPs from alerts</b><small>One IPv4 or IPv6 address or CIDR per line, up to 128 entries. These clients still count in analytics.</small></div><div class="ctl"><textarea class="textarea mono" rows="3" maxlength="8320" id="tg-n-ip-exclusions" aria-label="IPs excluded from new client alerts" placeholder="192.0.2.10&#10;2001:db8::/32" spellcheck="false"></textarea></div></div>
             </div>
             <div class="set-card">
               <div class="set-title">Backup</div>

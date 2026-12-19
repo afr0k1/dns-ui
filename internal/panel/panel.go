@@ -24,6 +24,7 @@ import (
 	"github.com/Sir-MmD/dns-ui/internal/logs"
 	"github.com/Sir-MmD/dns-ui/internal/pki"
 	"github.com/Sir-MmD/dns-ui/internal/store"
+	"github.com/oschwald/maxminddb-golang/v2"
 )
 
 // Panel is the running panel.
@@ -51,6 +52,7 @@ type Panel struct {
 	acme     *acmeState
 	restart  chan struct{}
 	m        *metrics
+	asn      *maxminddb.Reader
 }
 
 // Open prepares the panel from dir (database, geo files, CA). It does not start listeners.
@@ -65,6 +67,12 @@ func Open(dir string) (*Panel, error) {
 	p := &Panel{Dir: dir, DB: db, Started: time.Now(), restart: make(chan struct{}, 1), m: newMetrics()}
 	p.sys = newSysHandler(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}), db)
 	p.Log = slog.New(p.sys)
+	// Optional, operator-supplied ASN database. DNS works if it is absent.
+	if asn, err := maxminddb.Open(filepath.Join(dir, "asn.mmdb")); err == nil {
+		p.asn = asn
+	} else if !errors.Is(err, os.ErrNotExist) {
+		p.Log.Warn("local ASN database not loaded", "err", err)
+	}
 	return p, nil
 }
 
@@ -137,7 +145,12 @@ func (p *Panel) Run(ctx context.Context) error {
 }
 
 // Close closes the database.
-func (p *Panel) Close() { p.DB.Close() }
+func (p *Panel) Close() {
+	if p.asn != nil {
+		p.asn.Close()
+	}
+	p.DB.Close()
+}
 
 // Country returns the country code of an address from geoip.dat.
 func (p *Panel) Country(a netip.Addr) string {

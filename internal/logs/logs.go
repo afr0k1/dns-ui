@@ -370,7 +370,8 @@ func (l *Logs) write(batch []any) (err error) {
 		// Check opt-in once per batch. Duplicate queries update last_seen only.
 		t := config.LoadTelegram(l.db)
 		chat, due := "", int64(0)
-		if t.Enabled && t.Notify.NewIP && t.Token != "" && t.ChatID != "" {
+		exclusions, parseErr := config.ParseTelegramIPExclusions(t.NewIPExclusions)
+		if parseErr == nil && t.Enabled && t.Notify.NewIP && t.Token != "" && t.ChatID != "" {
 			chat, due = t.ChatID, time.Now().UnixMilli()
 		}
 		upsert, err := tx.Prepare(`INSERT INTO dns_client_activity (ip,last_seen,notice_after,notice_chat)
@@ -380,7 +381,11 @@ func (l *Logs) write(batch []any) (err error) {
 		}
 		defer upsert.Close()
 		for ip, ts := range seen {
-			if _, err := upsert.Exec(ip.String(), ts, due, chat); err != nil {
+			recipient, notice := chat, due
+			if config.IPExcluded(ip, exclusions) {
+				recipient, notice = "", 0
+			}
+			if _, err := upsert.Exec(ip.String(), ts, notice, recipient); err != nil {
 				return err
 			}
 		}

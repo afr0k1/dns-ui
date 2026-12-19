@@ -275,7 +275,16 @@ func (w *webServer) putSettings(rw http.ResponseWriter, r *http.Request) {
 		v.BackupPassword = keep(v.BackupPassword, old.BackupPassword)
 		v.ChatID = strings.TrimSpace(v.ChatID)
 		v.LastBackup = old.LastBackup
-		w.p.DB.PutJSON(config.KeyTelegram, v)
+		exclusions, err := config.ParseTelegramIPExclusions(v.NewIPExclusions)
+		if err != nil {
+			fail(err.Error())
+			return
+		}
+		v.NewIPExclusions = config.CanonicalTelegramIPExclusions(exclusions)
+		if err := w.p.DB.PutJSON(config.KeyTelegram, v); err != nil {
+			writeErr(rw, http.StatusInternalServerError, "could not save Telegram settings")
+			return
+		}
 		w.audit(r, "change", "Settings changed", "Telegram", "saved")
 	case config.KeyAPI:
 		v := config.LoadAPI(w.p.DB)

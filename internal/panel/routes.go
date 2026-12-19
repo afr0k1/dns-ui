@@ -124,6 +124,11 @@ func (w *webServer) routes() []route {
 			Returns: `{"servers": [...], "kpi": {"dns": {"by": {...}, "spark": {...}}, ...}, "throttled": 0, "hist": [...], "mix": {"l7": 812, "l4": 40, "direct": 2210, "total": 3062, "nx": 31, "p50": 4, "p95": 61}, "dns": {...}, "host": {...}, "top_sni": [...], "local": 1}`,
 			h:       w.overview},
 
+		{Method: "GET", Path: "/overview/clients", Group: "Overview", Title: "DNS clients by IP", Auth: admin,
+			Desc:    "Recent accepted DNS queries grouped by IP. Private and special addresses do not get an external lookup link.",
+			Params:  []param{p("window", "query", "string", false, "5m, 1h or 24h (default 5m)"), p("offset", "query", "int", false, "Number of addresses to skip")},
+			Returns: `{"rows": [...], "total": 0, "limit": 50, "offset": 0}`, h: w.overviewClients},
+
 		// ---- DNS groups ----
 		{Method: "GET", Path: "/groups", Group: "DNS groups", Title: "List DNS groups", Auth: admin, Desc: "In order: the first group that matches a name wins. queries_24h counts the answers of the last 24 hours.", Returns: "[" + groupJSON + "]", h: w.listGroups},
 		{Method: "GET", Path: "/groups/{id}", Group: "DNS groups", Title: "Get a DNS group", Auth: admin, Params: []param{idParam}, Returns: groupJSON, h: w.getGroup},

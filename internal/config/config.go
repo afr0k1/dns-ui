@@ -67,15 +67,16 @@ type Notify struct {
 
 // Telegram is Settings > Telegram.
 type Telegram struct {
-	Enabled         bool   `json:"enabled"`
-	Token           string `json:"token"`
-	ChatID          string `json:"chat_id"`
-	Via             int64  `json:"via"` // 0 direct, else a node id whose L7 proxy is used
-	Notify          Notify `json:"notify"`
-	Backup          bool   `json:"backup"`
-	BackupIntervalH int    `json:"backup_interval_h"`
-	BackupPassword  string `json:"backup_password"`
-	LastBackup      int64  `json:"last_backup"`
+	Enabled         bool     `json:"enabled"`
+	Token           string   `json:"token"`
+	ChatID          string   `json:"chat_id"`
+	Via             int64    `json:"via"` // 0 direct, else a node id whose L7 proxy is used
+	Notify          Notify   `json:"notify"`
+	NewIPExclusions []string `json:"new_ip_exclusions,omitempty"`
+	Backup          bool     `json:"backup"`
+	BackupIntervalH int      `json:"backup_interval_h"`
+	BackupPassword  string   `json:"backup_password"`
+	LastBackup      int64    `json:"last_backup"`
 }
 
 // API is Settings > API.

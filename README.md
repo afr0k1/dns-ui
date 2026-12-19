@@ -97,6 +97,17 @@ that made accepted DNS queries in the last five minutes. It measures recent DNS
 activity, not open connections or people. Devices behind the same NAT may
 share an address.
 
+Select the card to see addresses with accepted DNS requests in the last
+5 minutes, hour or 24 hours, with first and last query in that period,
+request count and the configured client name if known. Country uses the same
+local geo data as the query log. It does not identify a person or device.
+Network/ASN and organization can be shown if you put a ready-made MaxMind
+ASN-format database (for example GeoLite2 ASN) at `asn.mmdb` in the panel's
+data directory and restart it. Respect the database provider's license;
+nothing is downloaded automatically. The **RIPEstat** link for public IPs
+opens an external lookup only on click; this shares the selected address with
+RIPE NCC. Private and special addresses do not have this link.
+
 To get alerts, configure the bot and admin chat in **Settings > Telegram**,
 enable Telegram and **New DNS client IP**, then save. This is off by default.
 The first accepted DNS query from an IP not yet tracked by this version
@@ -104,8 +115,11 @@ queues one alert to the configured admin chat, if alerts are enabled at
 that time. Repeat requests do not create more alerts; a temporary send
 failure is retried. The five-minute counter starts collecting on upgrade:
 old logs are not replayed. Seen addresses and pending alerts are retained
-in the panel database across restarts. Only enable
-this in a chat where client IP addresses can be shared.
+in the panel database across restarts. Only enable this in a chat where
+client IP addresses can be shared. A burst starts with an immediate alert;
+the following addresses are grouped into a summary after the minute window. The
+optional exclusions accept individual IPv4/IPv6 addresses and CIDR prefixes.
+Excluded clients still appear in the dashboard.
 
 ## How it works
 

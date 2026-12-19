@@ -12,11 +12,94 @@ interface Overview {
 }
 interface Q { id: number; ts: number; client: string; cc: string; name: string; type_name: string; group_id: number; node_id: number; layer_name: string; rcode_name: string; cache: boolean; answer: string; ms: number }
 
+interface ClientRow {
+  ip: string; client_name: string; country: string; kind: string; first_seen: number; last_seen: number; queries: number; lookup_url?: string; asn?: number; organization?: string;
+}
+interface ClientPage { rows: ClientRow[] | null; total: number; limit: number; offset: number }
+
+function bindClients() {
+  const dialog = $('clients-dialog') as HTMLDialogElement;
+  const period = $('clients-window') as HTMLSelectElement;
+  const prev = $('clients-prev') as HTMLButtonElement, next = $('clients-next') as HTMLButtonElement;
+  const status = $('clients-status'), wrap = $('clients-table-wrap'), rows = $('clients-rows');
+  const lookupNote = $('clients-lookup-note');
+  let offset = 0, limit = 0, request = 0;
+  const formatTime = (ms: number) => Number.isFinite(ms) && ms > 0 && ms <= 8.64e15
+    ? '<time datetime="' + new Date(ms).toISOString() + '">' + esc(dateTime(ms)) + '</time>' : '—';
+  function lookup(row: ClientRow) {
+    if (row.kind !== 'public' || !row.lookup_url) return '';
+    try {
+      const url = new URL(row.lookup_url);
+      return url.protocol === 'https:' && url.origin === 'https://stat.ripe.net' && !url.username && !url.password ? url.href : '';
+    } catch { return ''; }
+  }
+  async function load(at: number) {
+    const id = ++request;
+    const windowParam = period.value;
+    offset = at;
+    status.textContent = 'Loading DNS clients…';
+    wrap.hidden = true;
+    lookupNote.hidden = true;
+    prev.disabled = next.disabled = true;
+    try {
+      const data = await get<ClientPage>('overview/clients?window=' + encodeURIComponent(windowParam) + '&offset=' + at);
+      if (id !== request || !dialog.open) return;
+      offset = data.offset;
+      limit = data.limit;
+      // The window rolls between requests; the last page may have disappeared.
+      if (data.total > 0 && offset >= data.total && limit > 0) {
+        void load(Math.floor((data.total - 1) / limit) * limit);
+        return;
+      }
+      const page = data.rows || [];
+      let showLookupNote = false;
+      rows.innerHTML = page.map(row => {
+        const cc = /^[A-Z]{2}$/.test(row.country) ? row.country : '';
+        const url = lookup(row);
+        showLookupNote ||= !!url;
+        const asn = typeof row.asn === 'number' && Number.isSafeInteger(row.asn) && row.asn > 0 ? 'AS' + row.asn : '';
+        const network = [asn, row.organization].filter(Boolean).map(esc).join(' · ') || '—';
+        const kind = row.kind === 'public' ? 'Public' : row.kind === 'private' ? 'Private' : row.kind === 'special' ? 'Special' : '—';
+        const link = url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" aria-label="Look up ' + esc(row.ip) + ' on RIPEstat (opens in a new tab)">RIPEstat ↗</a>' : '—';
+        return '<tr><td class="mono">' + esc(row.ip) + '</td><td>' + (row.client_name ? esc(row.client_name) : '—')
+          + '</td><td>' + (cc || '—') + '</td><td>' + kind + '</td><td>' + network + '</td><td>' + formatTime(row.first_seen)
+          + '</td><td>' + formatTime(row.last_seen) + '</td><td class="mono">' + esc(fmt(row.queries)) + '</td><td>' + link + '</td></tr>';
+      }).join('');
+      lookupNote.hidden = !showLookupNote;
+      wrap.hidden = !page.length;
+      wrap.scrollLeft = 0;
+      prev.disabled = offset <= 0;
+      next.disabled = limit <= 0 || !page.length || offset + page.length >= data.total;
+      status.textContent = page.length ? fmt(offset + 1) + '–' + fmt(offset + page.length) + ' of ' + fmt(data.total) + ' unique IPs'
+        : 'No DNS client IPs observed in this period.';
+    } catch {
+      if (id !== request || !dialog.open) return;
+      status.textContent = 'Could not load DNS clients. Choose Refresh to retry.';
+    }
+  }
+  $('ribbon').addEventListener('click', e => {
+    if (!(e.target instanceof Element) || !e.target.closest('#clients-open') || dialog.open) return;
+    period.value = '5m';
+    dialog.showModal();
+    void load(0);
+  });
+  dialog.addEventListener('close', () => {
+    ++request;
+    rows.replaceChildren();
+    document.getElementById('clients-open')?.focus({ preventScroll: true });
+  });
+  period.addEventListener('change', () => { void load(0); });
+  $('clients-refresh').addEventListener('click', () => { void load(offset); });
+  prev.addEventListener('click', () => { void load(Math.max(0, offset - limit)); });
+  next.addEventListener('click', () => { void load(offset + limit); });
+}
+
 const COLORS = ['#f59e0b', '#5b8def', '#c084fc', '#d16ba5', '#34d399', '#f87171', '#8e8e94', '#22d3ee'];
 const LNAME: Record<string, string> = { udp: 'UDP', tcp: 'TCP', dot: 'DoT', doh: 'DoH', doq: 'DoQ' };
 
 start(async () => {
   bindSvc();
+  bindClients();
   const [groups, nodes0] = await Promise.all([get<{ id: number; name: string }[]>('groups'), get<{ id: number; name: string; local: boolean }[]>('nodes')]);
   let nodes = nodes0;
   const gName = (id: number) => (groups.find(g => g.id === id) || { name: '' }).name;
@@ -39,13 +122,14 @@ start(async () => {
     const S = ov.servers, col = (i: number) => COLORS[i % COLORS.length];
     $('scope').innerHTML = '<span>Totals of</span><button type="button" class="sc' + (scope === 'all' ? ' on' : '') + '" data-scope="all">All servers <b class="mono" style="font-weight:600;opacity:.7">' + S.length + '</b></button>'
       + S.map((x, i) => '<button type="button" class="sc' + (scope === String(x.id) ? ' on' : '') + '" data-scope="' + x.id + '"><i style="background:' + col(i) + '"></i>' + esc(x.local ? 'This server' : x.name) + (x.late ? ' <span class="late">late ' + x.late + ' s</span>' : x.status === 'down' ? ' <span class="late">down</span>' : '') + '</button>').join('');
+    const restoreClientsFocus = document.activeElement?.id === 'clients-open';
     $('ribbon').innerHTML = KPIS.map(m => {
       if (m.k === 'unique_ips') {
         // Distinct addresses cannot be added per server; keep the panel-wide count when scope changes.
         const count = ov!.unique_ips;
-        return '<div class="rb rb--unique"><div class="kpi-l">' + m.label + '</div><div class="kpi-v">'
-          + (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? fmt(count) : '—') + '</div>'
-          + '<div class="rb-sub">' + esc(m.sub || '') + '</div></div>';
+        return '<button type="button" class="rb rb--unique" id="clients-open" aria-haspopup="dialog" aria-controls="clients-dialog"><span class="kpi-l">' + m.label + '</span><span class="kpi-v">'
+          + (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? fmt(count) : '—') + '</span>'
+          + '<span class="rb-sub">' + esc(m.sub || '') + '</span><span class="rb-action">View clients ›</span></button>';
       }
       let vals: number[], total: number, v: number, sp: number[];
       if (m.k === 'th') { vals = []; total = ov!.throttled; v = total; sp = []; }
@@ -66,6 +150,7 @@ start(async () => {
       return '<div class="rb"><div class="kpi-l">' + m.label + '</div><div class="kpi-v"' + (m.warn && v ? ' style="color:var(--warn)"' : '') + '>' + num(v, m.dec) + (m.unit ? '<small>' + m.unit + '</small>' : '') + '</div>'
         + '<div class="rb-sub">' + esc(sub || '') + '</div>' + share + '<svg data-k="' + m.k + '"></svg>' + tip + '</div>';
     }).join('');
+    if (restoreClientsFocus) document.getElementById('clients-open')?.focus({ preventScroll: true });
     KPIS.forEach(m => {
       const el = document.querySelector<SVGElement>('#ribbon svg[data-k="' + m.k + '"]'); if (!el) return;
       const K = ov!.kpi[m.k];

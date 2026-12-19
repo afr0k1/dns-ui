@@ -83,7 +83,30 @@
 .sc .late{ color:var(--warn); font-weight:600; font-size:calc(11px*var(--fs)); }
 .rb{ position:relative; }
 .rb-sub{ font-size:calc(11px*var(--fs)); color:var(--text-3); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.rb--unique .rb-sub{ white-space:normal; }
+button.rb--unique{ appearance:none; border:0; border-right:1px solid var(--border); background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+button.rb--unique:hover{ background:var(--surface-2); }
+button.rb--unique:focus-visible{ outline:2px solid var(--accent); outline-offset:-3px; }
+.rb--unique .rb-sub{ display:block; white-space:normal; }
+.rb--unique .kpi-v{ display:block; }
+.rb--unique .rb-action{ display:block; color:var(--accent); font-size:calc(11px*var(--fs)); margin-top:3px; }
+@media (max-width:1060px){ button.rb--unique{ border-bottom:1px solid var(--border); } }
+.clients-dialog{ box-sizing:border-box; width:min(940px,calc(100% - 24px)); max-height:calc(100% - 24px); margin:auto; padding:16px; overflow:auto; background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:12px; }
+.clients-dialog::backdrop{ background:rgba(0,0,0,.68); }
+.clients-head,.clients-tools,.clients-pager{ display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.clients-head,.clients-pager{ justify-content:space-between; }
+.clients-head h2{ margin:0; font-size:calc(18px*var(--fs)); }
+.clients-tools{ margin:12px 0 8px; }
+.clients-note,.clients-status{ color:var(--text-2); font-size:calc(12px*var(--fs)); margin:8px 0; }
+.clients-table-wrap{ overflow:auto; max-width:100%; }
+.clients-table{ width:100%; border-collapse:collapse; text-align:left; font-size:calc(12px*var(--fs)); }
+.clients-table th,.clients-table td{ padding:8px; border-bottom:1px solid var(--border); vertical-align:top; }
+.clients-table th,.clients-table time{ white-space:nowrap; }
+.clients-table td{ overflow-wrap:anywhere; }
+.clients-table a{ color:var(--accent); white-space:nowrap; }
+.clients-pager{ justify-content:flex-end; margin-top:10px; }
+.clients-dialog .btn:disabled{ opacity:.5; cursor:default; }
+.clients-dialog :focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
+.clients-dialog [hidden]{ display:none; }
 .share{ display:flex; height:4px; border-radius:2px; overflow:hidden; margin-top:7px; background:var(--surface-2); gap:1px; }
 .share i{ display:block; height:100%; transition:opacity var(--dur-fast); }
 .share i.dim{ opacity:.18; }
@@ -161,6 +184,34 @@
     <div class="dialog-foot"><button class="btn" data-close>Cancel</button><button class="btn btn--danger-solid" data-svc-confirm data-close>Stop DNS server</button></div>
   </div>
 </div>
+<dialog class="clients-dialog" id="clients-dialog" aria-labelledby="clients-title" aria-describedby="clients-note">
+  <div class="clients-head">
+    <h2 id="clients-title">Unique DNS client IPs</h2>
+    <form method="dialog"><button class="btn" autofocus>Close</button></form>
+  </div>
+  <div class="clients-tools">
+    <label for="clients-window">Period</label>
+    <select class="btn" id="clients-window">
+      <option value="5m">Last 5 minutes</option>
+      <option value="1h">Last hour</option>
+      <option value="24h">Last 24 hours</option>
+    </select>
+    <button class="btn" id="clients-refresh" type="button">Refresh</button>
+  </div>
+  <p class="clients-note" id="clients-note">All servers. Counts are based on observed DNS queries, not active connections. Country is an estimate based on the IP address. Network shows the IP’s ASN and organization when available, not the client’s identity. Times use your local timezone.</p>
+  <p class="clients-note" id="clients-lookup-note" hidden>Opening RIPEstat sends the selected public IP address to an external site in a new tab.</p>
+  <p class="clients-status" id="clients-status" role="status"></p>
+  <div class="clients-table-wrap" id="clients-table-wrap" tabindex="0" role="region" aria-label="DNS clients table, scroll horizontally if needed" hidden>
+    <table class="clients-table" aria-label="Unique DNS client IP addresses">
+      <thead><tr><th scope="col">IP address</th><th scope="col">Client label</th><th scope="col">Country</th><th scope="col">Address type</th><th scope="col">Network</th><th scope="col">First seen</th><th scope="col">Last seen</th><th scope="col">Queries</th><th scope="col">External lookup</th></tr></thead>
+      <tbody id="clients-rows"></tbody>
+    </table>
+  </div>
+  <nav class="clients-pager" aria-label="DNS client pages">
+    <button class="btn" id="clients-prev" type="button" disabled>Previous</button>
+    <button class="btn" id="clients-next" type="button" disabled>Next</button>
+  </nav>
+</dialog>
 <script src="assets/js/overview.js"></script>
 </body>
 </html>

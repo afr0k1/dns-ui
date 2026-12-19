@@ -5,8 +5,9 @@ go 1.27.4
 require (
 	github.com/klauspost/compress v1.20.5
 	github.com/miekg/dns v1.1.74
+	github.com/oschwald/maxminddb-golang/v2 v2.10.0
 	golang.org/x/crypto v0.60.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/sys v0.51.0
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
 )
