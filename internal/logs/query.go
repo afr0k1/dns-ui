@@ -265,16 +265,21 @@ func (l *Logs) tablesIn(k kind, f Filter, before int64) []string {
 func (l *Logs) ListDNS(f Filter, before int64, offset, limit int) ([]Query, int64, error) {
 	var out []Query
 	next, err := l.list(dnsKind, f, before, offset, limit, func(sc scanner) error {
-		var q Query
-		var cache int
-		if err := sc.Scan(&q.ID, &q.TS, &q.Client, &q.CC, &q.Name, &q.Type, &q.GroupID, &q.NodeID, &q.Layer, &q.Rcode, &cache, &q.Answer, &q.MS, &q.Proto); err != nil {
+		q, err := scanDNS(sc)
+		if err != nil {
 			return err
 		}
-		q.Cache = cache == 1
 		out = append(out, q)
 		return nil
 	})
 	return out, next, err
+}
+
+func scanDNS(sc scanner) (q Query, err error) {
+	var cache int
+	err = sc.Scan(&q.ID, &q.TS, &q.Client, &q.CC, &q.Name, &q.Type, &q.GroupID, &q.NodeID, &q.Layer, &q.Rcode, &cache, &q.Answer, &q.MS, &q.Proto)
+	q.Cache = cache == 1
+	return
 }
 
 // ListConns is ListDNS for connections.

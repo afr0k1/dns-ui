@@ -90,18 +90,19 @@ type Traffic struct {
 
 // Logs is the log store.
 type Logs struct {
-	db      *store.DB
-	in      chan any
-	dns     *ring[Query]
-	conn    *ring[Conn]
-	lastMS  atomic.Int64
-	seq     atomic.Int64
-	mu      sync.Mutex
-	tables  map[string]bool
-	domains *dict
-	clients *dict
-	dropped atomic.Int64
-	log     *slog.Logger
+	db     *store.DB
+	in     chan any
+	dns    *ring[Query]
+	conn   *ring[Conn]
+	lastID atomic.Int64
+	// Serialize ID assignment, ring publication, and enqueue for DNS/connection events.
+	appendMu sync.Mutex
+	mu       sync.Mutex
+	tables   map[string]bool
+	domains  *dict
+	clients  *dict
+	dropped  atomic.Int64
+	log      *slog.Logger
 }
 
 // New starts the writer. ringSize is the number of recent queries kept in memory.
@@ -125,23 +126,29 @@ func New(db *store.DB, ringSize int, log *slog.Logger) *Logs {
 		}
 		rows.Close()
 	}
+	// Resume above persisted IDs even if the system clock moved backwards.
+	for _, kind := range []string{"dns", "conn"} {
+		tables := l.Tables(kind)
+		if len(tables) > 0 {
+			var id int64
+			if db.R.QueryRow("SELECT COALESCE(MAX(id),0) FROM "+tables[0]).Scan(&id) == nil {
+				l.lastID.Store(max(l.lastID.Load(), id))
+			}
+		}
+	}
 	return l
 }
 
-// NextID returns a time-ordered unique id: unix ms * 1000 + a counter.
+// NextID returns a monotonic unique ID. More than 1,000 events in one
+// millisecond carry into the next ID millisecond rather than wrapping.
 func (l *Logs) NextID(ms int64) int64 {
 	for {
-		last := l.lastMS.Load()
-		if ms <= last {
-			ms = last
-		}
-		if l.lastMS.CompareAndSwap(last, ms) {
-			break
+		last := l.lastID.Load()
+		id := max(ms*1000, last+1)
+		if l.lastID.CompareAndSwap(last, id) {
+			return id
 		}
 	}
-	n := l.seq.Add(1) % 1000
-	id := ms*1000 + n
-	return id
 }
 
 // AddQuery records a DNS query.
@@ -149,6 +156,8 @@ func (l *Logs) AddQuery(q Query) {
 	if q.TS == 0 {
 		q.TS = time.Now().UnixMilli()
 	}
+	l.appendMu.Lock()
+	defer l.appendMu.Unlock()
 	q.ID = l.NextID(q.TS)
 	l.dns.push(q)
 	l.send(q)
@@ -157,6 +166,8 @@ func (l *Logs) AddQuery(q Query) {
 // AddConn records a finished (or refused) connection.
 func (l *Logs) AddConn(c Conn) {
 	ms := time.Now().UnixMilli()
+	l.appendMu.Lock()
+	defer l.appendMu.Unlock()
 	c.ID = l.NextID(ms)
 	l.conn.push(c)
 	l.send(c)
@@ -226,8 +237,11 @@ func (l *Logs) Run(ctx context.Context) {
 // Day returns the YYYYMMDD of a unix ms time (UTC).
 func Day(ms int64) string { return time.UnixMilli(ms).UTC().Format("20060102") }
 
-func (l *Logs) ensure(tx *sql.Tx, kind, day string) (string, error) {
+func (l *Logs) ensure(tx *sql.Tx, kind, day string, pending map[string]bool) (string, error) {
 	name := kind + "_" + day
+	if pending[name] {
+		return name, nil
+	}
 	l.mu.Lock()
 	ok := l.tables[name]
 	l.mu.Unlock()
@@ -253,9 +267,7 @@ func (l *Logs) ensure(tx *sql.Tx, kind, day string) (string, error) {
 	if _, err := tx.Exec(ddl); err != nil {
 		return "", err
 	}
-	l.mu.Lock()
-	l.tables[name] = true
-	l.mu.Unlock()
+	pending[name] = true
 	return name, nil
 }
 
@@ -284,6 +296,7 @@ func (l *Logs) write(batch []any) (err error) {
 	traffic := map[[3]int64]*Traffic{}
 	seen := map[netip.Addr]int64{}
 	stmts := map[string]*sql.Stmt{}
+	pending := map[string]bool{}
 	stmt := func(table, q string) (*sql.Stmt, error) {
 		if s, ok := stmts[table]; ok {
 			return s, nil
@@ -303,7 +316,7 @@ func (l *Logs) write(batch []any) (err error) {
 				ip = ip.WithZone("").Unmap()
 				seen[ip] = max(seen[ip], e.TS)
 			}
-			t, err := l.ensure(tx, "dns", Day(e.ID/1000))
+			t, err := l.ensure(tx, "dns", Day(e.ID/1000), pending)
 			if err != nil {
 				return err
 			}
@@ -337,7 +350,7 @@ func (l *Logs) write(batch []any) (err error) {
 				r.slow++
 			}
 		case Conn:
-			t, err := l.ensure(tx, "conn", Day(e.ID/1000))
+			t, err := l.ensure(tx, "conn", Day(e.ID/1000), pending)
 			if err != nil {
 				return err
 			}
@@ -407,7 +420,16 @@ func (l *Logs) write(batch []any) (err error) {
 	for _, s := range stmts {
 		s.Close()
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	// Readers must not see a table name until its creation has committed.
+	l.mu.Lock()
+	for table := range pending {
+		l.tables[table] = true
+	}
+	l.mu.Unlock()
+	return nil
 }
 
 func b2i(b bool) int {

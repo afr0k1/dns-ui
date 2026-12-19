@@ -24,6 +24,7 @@ type logReq struct {
 	Field  string      `json:"field"`
 	Format string      `json:"format"`
 	Count  bool        `json:"count"`
+	Live   bool        `json:"live"`
 }
 
 // queryOut is a DNS query as the Logs page shows it.
@@ -52,7 +53,18 @@ func (w *webServer) logList(rw http.ResponseWriter, r *http.Request) {
 	out := map[string]any{}
 	switch kind {
 	case "dns":
-		rows, next, err := w.p.Logs.ListDNS(in.Filter, in.Before, in.Offset, in.Limit)
+		var rows []logs.Query
+		var next int64
+		var err error
+		if in.Live {
+			if in.Offset != 0 || in.Count {
+				writeErr(rw, 400, "live DNS pages use only cursor pagination")
+				return
+			}
+			rows, next, err = w.p.Logs.ListLiveDNS(in.Filter, in.Before, in.Limit)
+		} else {
+			rows, next, err = w.p.Logs.ListDNS(in.Filter, in.Before, in.Offset, in.Limit)
+		}
 		if err != nil {
 			writeErr(rw, 400, err.Error())
 			return
@@ -121,7 +133,16 @@ func (w *webServer) logLive(rw http.ResponseWriter, r *http.Request) {
 		n = 500
 	}
 	var list []queryOut
-	if after == 0 {
+	if r.URL.Query().Get("ordered") == "1" {
+		rows, err := w.p.Logs.OrderedQueries(after, n)
+		if err != nil {
+			writeErr(rw, 500, "could not read DNS queries")
+			return
+		}
+		for _, q := range rows {
+			list = append(list, qOut(q))
+		}
+	} else if after == 0 {
 		qs := w.p.Logs.LastQueries(n)
 		if len(qs) < n {
 			// right after a restart the memory is empty: fill from the database

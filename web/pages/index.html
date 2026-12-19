@@ -30,7 +30,10 @@
 
 .log-head,.log-row{ display:grid; grid-template-columns:22px 64px 62px 108px minmax(0,1fr) 46px 130px 34px; gap:10px; align-items:center; padding:5px 8px; }
 .log-head{ font-family:var(--font-sans); font-size:calc(10.5px*var(--fs)); font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--text-3); border-bottom:1px solid var(--border); }
-.log-body{ flex:1 0 auto; overflow:hidden; }
+.log-body{ block-size:clamp(240px,45vh,560px); overflow:auto; overscroll-behavior:contain; scrollbar-gutter:stable; }
+.log-head{ scrollbar-gutter:stable; overflow:hidden; }
+.log-empty{ padding:40px 12px; text-align:center; color:var(--text-3); }
+.log-status{ min-height:1.5em; padding:4px 8px; color:var(--text-3); font-size:calc(11.5px*var(--fs)); }
 .log-row{ border-bottom:1px solid var(--border); }
 .log-row:hover{ background:var(--surface-2); }
 .mk{ width:4px; height:18px; border-radius:2px; background:var(--off); justify-self:center; }
@@ -137,7 +140,8 @@ button.rb--unique:focus-visible{ outline:2px solid var(--accent); outline-offset
             <div class="hist" id="hist"></div>
             <div class="hist-legend"><span><i style="background:var(--s2)"></i>L7</span><span><i style="background:var(--s3)"></i>L4</span><span><i style="background:var(--off)"></i>direct</span><span style="margin-left:auto" class="num">one bar = 1 s</span></div>
             <div class="log log-head"><span></span><span>Time</span><span>Country</span><span>Client</span><span>Query</span><span>Type</span><span>Answer</span><span>ms</span></div>
-            <div class="log log-body" id="log"></div>
+            <div class="log log-body" id="log" tabindex="0" role="region" aria-label="Live DNS queries"></div>
+            <div class="log-status" id="log-status" role="status"></div>
             <div id="log-pg"></div>
           </div>
         </div>

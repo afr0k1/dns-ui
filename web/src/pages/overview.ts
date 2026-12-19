@@ -1,4 +1,4 @@
-import { $, bytesShort, clock, country, dateTime, esc, fmt, get, pager, short, spark, start } from '../common';
+import { $, bytesShort, clock, country, dateTime, esc, fmt, get, pager, post, short, spark, start } from '../common';
 import { bindSvc, setDnsStatus } from '../svc';
 
 interface Server { id: number; name: string; cc: string; local: boolean; status: string; late: number; latency_ms: number; traffic_24h: number; spark: number[] }
@@ -100,8 +100,7 @@ const LNAME: Record<string, string> = { udp: 'UDP', tcp: 'TCP', dot: 'DoT', doh:
 start(async () => {
   bindSvc();
   bindClients();
-  const [groups, nodes0] = await Promise.all([get<{ id: number; name: string }[]>('groups'), get<{ id: number; name: string; local: boolean }[]>('nodes')]);
-  let nodes = nodes0;
+  let groups: { id: number; name: string }[] = [], nodes: { id: number; name: string; local: boolean }[] = [];
   const gName = (id: number) => (groups.find(g => g.id === id) || { name: '' }).name;
   const nName = (id: number) => { const n = nodes.find(x => x.id === id); return n ? (n.local ? 'panel' : n.name) : ''; };
 
@@ -206,63 +205,170 @@ start(async () => {
       drawRibbon(); drawRight(); drawHist();
     } catch { /* retry */ }
   }
-  await loadOverview();
+  void loadOverview();
   setInterval(() => { if (!document.hidden) loadOverview(); }, 3000);
   setInterval(async () => { try { nodes = await get('nodes'); } catch { /* ignore */ } }, 30000);
 
   // ---------- live log ----------
-  const body = $('log'), bar = $('log-pg') as HTMLElement & { _bound?: boolean; _o?: any };
-  let buf: Q[] = [], last = 0, mode: number | 'fit' = 'fit', size = 20, page = 1, snap: Q[] | null = null, fresh = 0, seg = '';
+  const body = $('log'), bar = $('log-pg'), notice = $('log-status');
+  const initialSize = 50, batchSize = 500;
+  let buf: Q[] = [], last = 0, mode: number | 'fit' = 50, size = 50, seg = '';
+  let extra: Q[] = [], filling = false, first = true, liveFailed = false, filterRequest = 0;
+  let page = 1, fresh = 0, busy = false, historyFailed = false;
+  let history: { pages: Q[][]; next: number } | null = null;
+  let lastRendered = '';
   const keep = (q: Q) => !seg || (seg === 'px' ? q.layer_name !== 'DIRECT' : q.layer_name === seg);
+
   function render(q: Q): string {
     const cls = q.layer_name === 'L7' ? 'l7' : q.layer_name === 'L4' ? 'l4' : 'direct';
-    const ans = q.rcode_name !== 'NOERROR' ? '<span style="color:var(--error)">' + q.rcode_name + '</span>' : q.layer_name === 'DIRECT' ? 'direct' : q.layer_name + ' ' + esc(nName(q.node_id));
+    const ans = q.rcode_name !== 'NOERROR' ? '<span style="color:var(--error)">' + esc(q.rcode_name) + '</span>' : q.layer_name === 'DIRECT' ? 'direct' : esc(q.layer_name) + ' ' + esc(nName(q.node_id));
     const g = gName(q.group_id);
-    return '<div class="log-row"><span class="mk ' + cls + '"></span><span class="t" title="' + dateTime(q.ts) + '">' + clock(q.ts) + '</span>' + country(q.cc) + '<span>' + esc(q.client) + '</span><span class="q" title="' + esc(q.answer) + '">' + esc(q.name) + (g ? '<span class="svc">' + esc(g) + '</span>' : '') + '</span><span class="t">' + esc(q.type_name) + '</span><span class="ans ' + cls + '">' + ans + '</span><span class="t">' + q.ms + '</span></div>';
+    return '<div class="log-row" data-query-id="' + q.id + '"><span class="mk ' + cls + '"></span><span class="t" title="' + dateTime(q.ts) + '">' + clock(q.ts) + '</span>' + country(q.cc) + '<span>' + esc(q.client) + '</span><span class="q" title="' + esc(q.answer) + '">' + esc(q.name) + (g ? '<span class="svc">' + esc(g) + '</span>' : '') + '</span><span class="t">' + esc(q.type_name) + '</span><span class="ans ' + cls + '">' + ans + '</span><span class="t">' + q.ms + '</span></div>';
   }
   function fit(): number {
-    if (window.matchMedia('(max-width:1149px)').matches) return 20;
-    body.innerHTML = '';
-    const h = body.clientHeight;
-    const sample: Q = buf[0] || { id: 0, ts: Date.now(), client: '0.0.0.0', cc: '', name: 'example.com', type_name: 'A', group_id: 0, node_id: 0, layer_name: 'DIRECT', rcode_name: 'NOERROR', cache: false, answer: '', ms: 0 };
-    body.innerHTML = render(sample);
-    const rh = (body.firstElementChild as HTMLElement).getBoundingClientRect().height || 29;
-    body.innerHTML = '';
-    return Math.max(5, Math.floor(h / rh));
+    const row = body.querySelector('.log-row');
+    const height = row?.getBoundingClientRect().height || (window.matchMedia('(max-width:760px)').matches ? 50 : 30);
+    return Math.max(5, Math.min(initialSize, Math.floor(body.clientHeight / height)));
   }
-  function view(): Q[] { return (snap || buf).filter(keep); }
+  function liveRows(): Q[] {
+    const recent = buf.filter(keep), seen = new Set(recent.map(q => q.id));
+    return recent.concat(extra.filter(q => keep(q) && !seen.has(q.id))).sort((a, b) => b.id - a.id).slice(0, size);
+  }
+  function older(before: number, limit: number) {
+    const filter = seg ? { f: [{ k: 'mode', vals: seg === 'px' ? ['L4', 'L7'] : [seg] }] } : {};
+    return post<{ rows: Q[]; next: number }>('logs/dns/list', { before, limit, filter, live: true });
+  }
   function draw() {
-    if (!bar._bound) pager(bar, { total: 0, page: 1, size: 20, mode, sizes: ['fit', 10, 20, 50, 100], live: true, onChange: () => { /* set below */ } });
-    size = mode === 'fit' ? fit() : mode;
-    const src = view(), rows = src.slice((page - 1) * size, page * size);
-    body.innerHTML = rows.length ? rows.map(render).join('') : '<div class="log-empty" style="padding:40px 12px;text-align:center;color:var(--text-3)">No queries yet. Point a device\'s DNS at this server and they appear here.</div>';
-    body.classList.toggle('frozen', !!snap);
+    const rows = history ? history.pages[page - 1] : liveRows();
+    const html = rows.length ? rows.map(render).join('') : '<div class="log-empty">' +
+      (first || filling ? 'Loading DNS queries…' : liveFailed ? 'Could not load DNS queries. Retrying…' :
+        seg ? 'No matching queries.' : 'No queries yet. Point a device’s DNS at this server and they appear here.') + '</div>';
+    if (html !== lastRendered) {
+      body.innerHTML = html;
+      lastRendered = html;
+    }
+    body.classList.toggle('frozen', !!history);
+    const loading = String(busy || first || filling);
+    if (body.getAttribute('aria-busy') !== loading) body.setAttribute('aria-busy', loading);
+    const total = history ? history.pages.reduce((n, p) => n + p.length, 0) : rows.length;
+    const more = history ? history.next > 0 : rows.length > 0;
+    const status = busy ? 'Loading older queries…' :
+      historyFailed ? 'Could not load older queries. Use Next page to retry.' :
+      more && (!history || page === history.pages.length) ? 'Scroll to the end or choose Next page for older queries.' :
+      history && page === history.pages.length ? 'End of available history.' : '';
+    if (notice.textContent !== status) notice.textContent = status;
     pager(bar, {
-      total: src.length, page, size, mode, sizes: ['fit', 10, 20, 50, 100], live: !snap, fresh,
-      onChange: (p, s) => { if (s !== mode) { mode = s; p = 1; } page = p; if (page === 1) { snap = null; fresh = 0; } else if (!snap) { snap = buf.slice(); fresh = 0; } draw(); },
-      onLive: () => { page = 1; snap = null; fresh = 0; draw(); },
+      total, page, size, mode, sizes: ['fit', 10, 20, 50, 100], live: !history, fresh, more: more && (!history || page === history.pages.length),
+      approx: more, onChange: change, onLive: reset,
     });
   }
-  async function poll() {
+  async function fill() {
+    if (first || (!seg && size <= initialSize) || liveRows().length >= size) return;
+    const request = ++filterRequest;
+    filling = true;
+    draw();
     try {
-      const rows = await get<Q[]>('logs/live?after=' + last + '&n=' + (last ? 500 : 2000));
-      if (!rows.length) return;
-      last = rows[rows.length - 1].id;
-      rows.reverse(); // newest first
-      buf = rows.concat(buf).slice(0, 5000);
-      if (snap) { fresh += rows.filter(keep).length; pager(bar, Object.assign({}, bar._o, { fresh })); return; }
-      draw();
-    } catch { /* retry */ }
+      const oldest = buf[buf.length - 1]?.id || 0;
+      const data = await older(oldest, size);
+      if (request === filterRequest) extra = data.rows;
+    } catch { /* the live feed still works */ }
+    finally {
+      if (request === filterRequest) {
+        filling = false;
+        draw();
+      }
+    }
   }
-  await poll();
+  function reset() {
+    ++filterRequest;
+    filling = busy = historyFailed = false;
+    history = null;
+    extra = [];
+    page = 1;
+    fresh = 0;
+    size = mode === 'fit' ? fit() : mode;
+    body.scrollTop = 0;
+    draw();
+    void fill();
+  }
+  async function change(p: number, s: number | 'fit') {
+    if (s !== mode) { mode = s; reset(); return; }
+    if (p === page || busy) return;
+    if (!history) {
+      const rows = liveRows();
+      if (p !== 2 || !rows.length) return;
+      history = { pages: [rows], next: rows[rows.length - 1].id };
+      ++filterRequest;
+      filling = false;
+    }
+    if (p <= history.pages.length) { page = p; draw(); body.scrollTop = 0; return; }
+    if (p !== history.pages.length + 1 || !history.next) return;
+    const frozen = history;
+    busy = true;
+    historyFailed = false;
+    draw();
+    try {
+      // If the filtered first page was short, complete it before starting page two.
+      const current = frozen.pages[frozen.pages.length - 1];
+      const deficit = frozen.pages.length === 1 ? size - current.length : 0;
+      const data = await older(frozen.next, size + deficit);
+      if (history !== frozen) return;
+      const fillCount = Math.min(deficit, data.rows.length);
+      current.push(...data.rows.slice(0, fillCount));
+      const rows = data.rows.slice(fillCount);
+      frozen.next = data.next;
+      if (rows.length) { frozen.pages.push(rows); page = p; }
+      if (rows.length) body.scrollTop = 0;
+    } catch {
+      if (history === frozen) historyFailed = true;
+    } finally {
+      if (history === frozen) {
+        busy = false;
+        draw();
+      }
+    }
+  }
+  async function poll() {
+    let delay = 1000;
+    try {
+      if (!document.hidden) {
+        const rows = await get<Q[]>('logs/live?after=' + last + '&n=' + (last ? batchSize : initialSize) + '&ordered=1');
+        const init = first;
+        first = liveFailed = false;
+        if (rows.length) {
+          delay = last && rows.length === batchSize ? 100 : 1000;
+          last = rows[rows.length - 1].id;
+          buf = rows.reverse().concat(buf).slice(0, 100);
+          if (history) fresh += rows.filter(keep).length;
+        }
+        draw();
+        if (init) void fill();
+      }
+    } catch {
+      first = false;
+      liveFailed = true;
+      draw();
+    } finally { window.setTimeout(poll, delay); }
+  }
   draw();
-  setInterval(() => { if (!document.hidden) poll(); }, 1000);
+  void poll();
+  void Promise.all([get<typeof groups>('groups'), get<typeof nodes>('nodes')]).then(([g, n]) => {
+    groups = g; nodes = n; draw();
+  }).catch(() => { /* names can be unavailable while the log is live */ });
+  body.addEventListener('scroll', () => {
+    if ((history && page === history.pages.length && !history.next) || busy || historyFailed || body.scrollTop <= 0 || body.scrollHeight - body.scrollTop - body.clientHeight > 8) return;
+    void change(page + 1, mode);
+  });
   let rt = 0;
-  window.addEventListener('resize', () => { if (mode !== 'fit') return; clearTimeout(rt); rt = window.setTimeout(draw, 150); });
+  window.addEventListener('resize', () => {
+    if (mode !== 'fit' || history) return;
+    clearTimeout(rt);
+    rt = window.setTimeout(() => { size = fit(); draw(); }, 150);
+  });
   $('lseg').addEventListener('click', e => {
     const b = (e.target as HTMLElement).closest('button'); if (!b) return;
     seg = b.getAttribute('data-v') || '';
     $('lseg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-    page = 1; snap = null; fresh = 0; draw();
+    reset();
   });
 });
