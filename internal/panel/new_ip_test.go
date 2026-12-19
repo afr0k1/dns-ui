@@ -3,12 +3,18 @@ package panel
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/netip"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Sir-MmD/dns-ui/internal/config"
+	"github.com/Sir-MmD/dns-ui/internal/geo"
 	"github.com/Sir-MmD/dns-ui/internal/store"
+	"google.golang.org/protobuf/encoding/protowire"
 )
 
 func TestNewIPNoticeRetryAndRecipient(t *testing.T) {
@@ -31,7 +37,7 @@ func TestNewIPNoticeRetryAndRecipient(t *testing.T) {
 	calls := 0
 	send := func(_ context.Context, ip string) error {
 		calls++
-		if ip != "DNS-UI: New DNS client IP: 192.0.2.1" {
+		if ip != "DNS-UI: New DNS client IP: 192.0.2.1 · Country: unknown" {
 			t.Fatalf("sent to a different admin's queue: %s", ip)
 		}
 		if calls == 1 {
@@ -74,7 +80,7 @@ func TestNewIPNoticeBurstAndExclusion(t *testing.T) {
 	queue(db, "192.0.2.3", now)
 	queue(db, "2001:db8:1::1", now)
 	defer func() { db.Close() }()
-	p := &Panel{DB: db}
+	p := &Panel{DB: db, Geo: newIPCountryFixture(t)}
 	if err := db.PutJSON(config.KeyTelegram, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +96,7 @@ func TestNewIPNoticeBurstAndExclusion(t *testing.T) {
 		}
 	}
 	deliver(now)
-	if len(messages) != 1 || messages[0] != "DNS-UI: New DNS client IP: 192.0.2.1" {
+	if len(messages) != 1 || messages[0] != "DNS-UI: New DNS client IP: 192.0.2.1 · Country: DE" {
 		t.Fatalf("first IP should not wait for a digest: %q", messages)
 	}
 	// A settings edit during the cooldown removes pending addresses before
@@ -120,7 +126,48 @@ func TestNewIPNoticeBurstAndExclusion(t *testing.T) {
 	}
 	deliver(now.Add(time.Minute))
 	deliver(now.Add(2 * time.Minute))
-	if len(messages) != 2 || messages[1] != "DNS-UI: 2 new DNS client IPs:\n192.0.2.3\n2001:db8:1::1" {
+	if len(messages) != 2 || messages[1] != "DNS-UI: 2 new DNS client IPs:\n192.0.2.3 · Country: unknown\n2001:db8:1::1 · Country: NL" {
 		t.Fatalf("remaining addresses should appear once, together: %q", messages)
+	}
+	t.Logf("Synthetic Telegram payloads (no network):\n%s\n\n%s", messages[0], messages[1])
+}
+
+// Synthetic same-format database: only reserved example addresses are used.
+func newIPCountryFixture(t *testing.T) *geo.Store {
+	t.Helper()
+	dir := t.TempDir()
+	field := func(b []byte, n protowire.Number, v []byte) []byte {
+		return protowire.AppendBytes(protowire.AppendTag(b, n, protowire.BytesType), v)
+	}
+	entry := func(b []byte, country string, prefix netip.Prefix) []byte {
+		cidr := field(nil, 1, prefix.Addr().AsSlice())
+		cidr = protowire.AppendVarint(protowire.AppendTag(cidr, 2, protowire.VarintType), uint64(prefix.Bits()))
+		return field(b, 1, field(field(nil, 1, []byte(country)), 2, cidr))
+	}
+	ipData := entry(nil, "DE", netip.MustParsePrefix("192.0.2.1/32"))
+	ipData = entry(ipData, "NL", netip.MustParsePrefix("2001:db8:1::/48"))
+	for name, content := range map[string][]byte{
+		"geoip.dat": ipData, "geosite.dat": field(nil, 1, field(nil, 1, []byte("TEST"))),
+		"version.txt": []byte("zz-telegram-country-fixture"),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := geo.Open(dir, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+func TestNewIPNoticeTextMaxLength(t *testing.T) {
+	ips := make([]string, newIPDigestLimit)
+	for i := range ips {
+		ips[i] = fmt.Sprintf("2001:abcd:aaaa:aaaa:aaaa:aaaa:aaaa:%04x", 0xaaaa+i)
+	}
+	msg := newIPNoticeText(ips, func(netip.Addr) string { return "" })
+	if utf8.RuneCountInString(msg) > 4096 {
+		t.Fatal("a full digest exceeds the Telegram message limit")
 	}
 }

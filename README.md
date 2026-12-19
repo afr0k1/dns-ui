@@ -117,8 +117,10 @@ failure is retried. The five-minute counter starts collecting on upgrade:
 old logs are not replayed. Seen addresses and pending alerts are retained
 in the panel database across restarts. Only enable this in a chat where
 client IP addresses can be shared. A burst starts with an immediate alert;
-the following addresses are grouped into a summary after the minute window. The
-optional exclusions accept individual IPv4/IPv6 addresses and CIDR prefixes.
+the following addresses are grouped into a summary after the minute window.
+Both alerts and summaries show the country from the panel's local GeoIP data
+when known, without an external lookup. This is not a city or precise location.
+The optional exclusions accept individual IPv4/IPv6 addresses and CIDR prefixes.
 Excluded clients still appear in the dashboard.
 
 ## How it works

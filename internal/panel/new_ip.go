@@ -15,7 +15,7 @@ import (
 const (
 	newIPBurstKey      = "telegram_new_ip_burst"
 	newIPBurstInterval = time.Minute
-	newIPDigestLimit   = 50 // 50 maximum-length IPv6 addresses fit in a Telegram message.
+	newIPDigestLimit   = 50 // 50 full IPv6 lines with country labels fit in a Telegram message.
 	newIPScanLimit     = 160
 )
 
@@ -119,15 +119,12 @@ func (p *Panel) deliverNewIPNotices(ctx context.Context, cfg config.Telegram, no
 		return nil
 	}
 	eligible = eligible[:min(digestLimit, len(eligible))]
+	msg := newIPNoticeText(eligible, p.Country)
 	// Recheck immediately before the network call. Process a newer exclusion
 	// list on the next tick rather than risk sending stale queued addresses.
 	latest := config.LoadTelegram(p.DB)
 	if !sameNewIPRecipient(cfg, latest) || !slices.Equal(current.NewIPExclusions, latest.NewIPExclusions) {
 		return nil
-	}
-	msg := "DNS-UI: New DNS client IP: " + eligible[0]
-	if len(eligible) > 1 {
-		msg = fmt.Sprintf("DNS-UI: %d new DNS client IPs:\n%s", len(eligible), strings.Join(eligible, "\n"))
 	}
 	due := int64(0)
 	sendErr := send(ctx, msg)
@@ -139,6 +136,25 @@ func (p *Panel) deliverNewIPNotices(ctx context.Context, cfg config.Telegram, no
 		return err
 	}
 	return sendErr
+}
+
+// Use the panel's local country lookup; never send addresses to a geolocation API.
+func newIPNoticeText(ips []string, country func(netip.Addr) string) string {
+	lines := make([]string, len(ips))
+	for i, ip := range ips {
+		cc := "unknown"
+		if addr, err := netip.ParseAddr(ip); err == nil {
+			if code := country(addr.Unmap()); len(code) == 2 &&
+				'A' <= code[0] && code[0] <= 'Z' && 'A' <= code[1] && code[1] <= 'Z' {
+				cc = code
+			}
+		}
+		lines[i] = ip + " · Country: " + cc
+	}
+	if len(lines) == 1 {
+		return "DNS-UI: New DNS client IP: " + lines[0]
+	}
+	return fmt.Sprintf("DNS-UI: %d new DNS client IPs:\n%s", len(lines), strings.Join(lines, "\n"))
 }
 
 // Persist the batch acknowledgement and its cooldown together. This gives
